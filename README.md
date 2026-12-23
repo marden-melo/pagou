@@ -3,7 +3,7 @@
 **Receba os avisos de pagamento do Mercado Pago e do Asaas sem liberar um pedido duas vezes e sem acreditar em aviso falso.**
 
 ```ts
-import { pagou } from 'pagou'
+import { pagou } from 'pagou-webhook'
 
 export const webhook = pagou({
   mercadopago: {
@@ -30,7 +30,7 @@ Use um serviço ou os dois. O seu código é o mesmo.
 ## Instale
 
 ```sh
-npm install pagou
+npm install pagou-webhook
 ```
 
 Funciona no Node.js 22.18 ou mais novo e não instala mais nada junto.
@@ -89,7 +89,7 @@ Confira o `amount` com o valor do pedido antes de liberar.
 Sem `store`, a memória do que já foi tratado some quando o sistema reinicia. Com Postgres, não:
 
 ```ts
-import { pagou, postgresStore, POSTGRES_TABLE } from 'pagou'
+import { pagou, postgresStore, POSTGRES_TABLE } from 'pagou-webhook'
 
 // Cria a tabela, se ainda não existir. Rode uma vez, junto com as suas migrações.
 await pool.query(POSTGRES_TABLE)

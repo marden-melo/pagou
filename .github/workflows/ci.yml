@@ -44,9 +44,9 @@ jobs:
           npm pack --pack-destination "$RUNNER_TEMP"
           mkdir "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
           npm init -y > /dev/null
-          npm install ../pagou-*.tgz
+          npm install ../pagou-webhook-*.tgz
           node -e "
-            const { pagou } = require('pagou')
+            const { pagou } = require('pagou-webhook')
             const asaas = { apiKey: 'x', webhookToken: 'x' }
             const webhook = pagou({ asaas, onPaid() {}, onError() {} })
             const request = new Request('http://x', { method: 'POST', body: '{}' })

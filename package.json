@@ -1,5 +1,5 @@
 {
-  "name": "pagou",
+  "name": "pagou-webhook",
   "version": "0.1.0",
   "description": "Receba avisos de pagamento do Mercado Pago e do Asaas sem liberar pedido duas vezes nem acreditar em aviso falso",
   "keywords": [
