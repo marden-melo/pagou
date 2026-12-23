@@ -40,6 +40,9 @@ interface Answer {
   message: string
 }
 
+/** Something this package found by itself, so where it happened in the code does not matter. */
+class Problem extends Error {}
+
 interface Result {
   message: string
   /** Kept for the next notice. Missing when nothing was handled. */
@@ -63,11 +66,13 @@ export function pagou(options: Options): Webhook {
   const report = (error: Error) => {
     try {
       if (options.onError) options.onError(error)
-      else console.error('[pagou]', error)
+      else console.error('[pagou]', error instanceof Problem ? error.message : error)
     } catch {
       // A broken logger must not change the answer to the provider.
     }
   }
+  // `next build` loads every route, usually where there are no keys. The server loads it again.
+  if (process.env['NEXT_PHASE'] === 'phase-production-build') return BUILDING
   const services: Service[] = []
   if (options.mercadopago) {
     need('mercadopago', options.mercadopago, ['accessToken', 'webhookSecret'])
@@ -84,7 +89,7 @@ export function pagou(options: Options): Webhook {
     const name = notice.header('asaas-access-token') ? 'asaas' : 'mercadopago'
     const service = services.find((candidate) => candidate.name === name)
     if (!service?.verify(notice)) {
-      report(new Error(`Aviso recusado: a assinatura do ${name} não confere ou não veio`))
+      report(new Problem(`Aviso recusado: a assinatura do ${name} não confere ou não veio`))
       return { status: 401, message: 'invalid signature' }
     }
     const id = service.paymentId(notice)
@@ -122,13 +127,15 @@ export function pagou(options: Options): Webhook {
     if (!raw) {
       // The "simulate" button of the Mercado Pago panel sends a payment that does not exist.
       if (notice.body['live_mode'] === false) return { message: 'ignored: a test' }
-      throw new Error(`O ${service.name} não conhece o pagamento ${id}. A chave é da mesma conta?`)
+      throw new Problem(
+        `O ${service.name} não conhece o pagamento ${id}. A chave é da mesma conta?`,
+      )
     }
     const read = service.read(raw)
     if (!read) {
       // Sending it again would not help, and Asaas stops the whole queue after 15 failures.
       const problem = 'tem uma situação que esta versão não conhece'
-      report(new Error(`O pagamento ${id} do ${service.name} ${problem}`))
+      report(new Problem(`O pagamento ${id} do ${service.name} ${problem}`))
       return { message: 'ignored: unknown status' }
     }
     const payment: Payment = { provider: service.name, ...read, raw }
@@ -183,6 +190,11 @@ export function pagou(options: Options): Webhook {
   }
 }
 
+const BUILDING: Webhook = {
+  fetch: async () => new Response(null, { status: 503 }),
+  node: async (_, response) => void response.writeHead(503).end(),
+}
+
 /** What was already handled: `status:refunded:paid`, where `paid` says that `onPaid` has run. */
 function remember(state: string | null) {
   const [status = '', refunded, paid] = (state ?? '').split(':')
@@ -216,7 +228,9 @@ async function load(service: Service, id: string): Promise<Raw | undefined> {
   })
   if (response.status === 404) return undefined
   if (!response.ok) {
-    throw new Error(`O ${service.name} respondeu ${response.status} ao consultar o pagamento ${id}`)
+    throw new Problem(
+      `O ${service.name} respondeu ${response.status} ao consultar o pagamento ${id}`,
+    )
   }
   return record(await response.json())
 }

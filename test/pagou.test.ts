@@ -290,3 +290,13 @@ test('complains at the start about missing settings', () => {
   const mercadopago = { accessToken: undefined as unknown as string, webhookSecret: 'x' }
   assert.throws(() => pagou({ onPaid, mercadopago }), /mercadopago\.accessToken está vazio/)
 })
+
+test('the build of Next.js does not need the keys, and never accepts a notice', async (t) => {
+  process.env['NEXT_PHASE'] = 'phase-production-build'
+  t.after(() => delete process.env['NEXT_PHASE'])
+  const building = pagou({
+    mercadopago: { accessToken: undefined as unknown as string, webhookSecret: '' },
+    onPaid: () => assert.fail(),
+  })
+  assert.equal((await building.fetch(new Request(url, { method: 'POST' }))).status, 503)
+})

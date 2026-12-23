@@ -189,6 +189,22 @@ test('a broken onError does not change the answer', async () => {
   assert.equal((await webhook.fetch(forged)).status, 401)
 })
 
+test('without onError, a refused notice is one line and your errors come complete', async (t) => {
+  const log = t.mock.method(console, 'error', () => undefined)
+  const mistake = new Error('mine')
+  const onPaid = () => {
+    throw mistake
+  }
+  const webhook = pagou({ asaas: options().asaas!, onPaid })
+  await webhook.fetch(new Request('http://shop.test', { method: 'POST', body: '{}' }))
+  reply = asaas('RECEIVED')
+  await webhook.fetch(notice())
+  assert.deepEqual(
+    log.mock.calls.map(({ arguments: [, what] }) => what),
+    ['Aviso recusado: a assinatura do mercadopago não confere ou não veio', mistake],
+  )
+})
+
 test('works with node:http without any framework, and survives a cut connection', async () => {
   reply = asaas('RECEIVED')
   const webhook = pagou(options())
