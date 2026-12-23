@@ -23,14 +23,16 @@ O `pnpm run check` confere os tipos, o estilo e os testes, igual ao GitHub. Os t
 
 ## Onde fica cada coisa
 
-| Arquivo              | O que faz                                                      |
-| -------------------- | -------------------------------------------------------------- |
-| `src/index.ts`       | Recebe o aviso, evita repetição e chama as funções             |
-| `src/mercadopago.ts` | Assinatura, consulta e nomes do Mercado Pago                   |
-| `src/asaas.ts`       | Token, consulta e nomes do Asaas                               |
-| `src/store.ts`       | A memória do que já foi tratado, no processo ou no Postgres    |
-| `test/pagou.test.ts` | O caminho completo, com a maquininha                           |
-| `test/odd.test.ts`   | O que quase nunca acontece: contestação, banco fora do ar etc. |
+| Arquivo                 | O que faz                                                      |
+| ----------------------- | -------------------------------------------------------------- |
+| `src/index.ts`          | Recebe o aviso, evita repetição e chama as funções             |
+| `src/types.ts`          | O que todo serviço precisa ter, em `Service`                   |
+| `src/mercadopago.ts`    | Assinatura, consulta e nomes do Mercado Pago                   |
+| `src/asaas.ts`          | O mesmo para o Asaas. Cada serviço tem o seu arquivo           |
+| `src/store.ts`          | A memória do que já foi tratado, no processo ou no Postgres    |
+| `test/pagou.test.ts`    | O caminho completo, com a maquininha                           |
+| `test/services.test.ts` | Os serviços que a maquininha não simula                        |
+| `test/odd.test.ts`      | O que quase nunca acontece: contestação, banco fora do ar etc. |
 
 ## Pull requests
 

@@ -1,5 +1,5 @@
 import { same } from './same.ts'
-import { amount, record, text, type Method, type Service, type Status } from './types.ts'
+import { amount, record, records, text, type Method, type Service, type Status } from './types.ts'
 
 export interface AsaasOptions {
   apiKey: string
@@ -44,15 +44,12 @@ export function asaas(options: AsaasOptions): Service {
     verify: (notice) => same(webhookToken, notice.header('asaas-access-token')),
     paymentId: ({ body }) =>
       text(body['event']).startsWith('PAYMENT_') ? text(record(body['payment'])['id']) : '',
-    request: (id) => ({
-      url: `${baseUrl}/v3/payments/${encodeURIComponent(id)}`,
-      headers: { access_token: apiKey, 'user-agent': 'pagou' },
-    }),
+    load: (id, get) =>
+      get(`${baseUrl}/v3/payments/${encodeURIComponent(id)}`, { access_token: apiKey }),
     read(raw) {
       const status = STATUS[text(raw['status'])]
       if (!status) return undefined
-      const refunds = Array.isArray(raw['refunds']) ? raw['refunds'].map(record) : []
-      const done = refunds.filter((refund) => refund['status'] === 'DONE')
+      const done = records(raw['refunds']).filter((refund) => refund['status'] === 'DONE')
       const value = amount(raw['value'])
       return {
         id: text(raw['id']),

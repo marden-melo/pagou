@@ -201,7 +201,7 @@ test('without onError, a refused notice is one line and your errors come complet
   await webhook.fetch(notice())
   assert.deepEqual(
     log.mock.calls.map(({ arguments: [, what] }) => what),
-    ['Aviso recusado: a assinatura do mercadopago não confere ou não veio', mistake],
+    ['Aviso recusado: não veio a assinatura de nenhum serviço', mistake],
   )
 })
 

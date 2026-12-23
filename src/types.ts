@@ -1,4 +1,5 @@
-export type Provider = 'mercadopago' | 'asaas'
+export type Provider =
+  'mercadopago' | 'asaas' | 'stripe' | 'pagbank' | 'pagarme' | 'abacatepay' | 'woovi'
 export type Method = 'pix' | 'card' | 'boleto' | 'other'
 
 /** The same words for every provider. The original status is in `raw`. */
@@ -17,12 +18,14 @@ export interface Payment {
   provider: Provider
   id: string
   status: Status
-  /** In reais, as the provider sends it. */
+  /** In reais, not in cents. In another currency only when you charge in it: see `currency`. */
   amount: number
-  /** In reais. A partly refunded payment is still `paid`. */
+  /** In the same currency as `amount`. A partly refunded payment is still `paid`. */
   refunded: number
+  /** Three letters, such as `BRL`. Only Stripe charges in others. */
+  currency: string
   method: Method
-  /** Your order id: `external_reference` on Mercado Pago, `externalReference` on Asaas. */
+  /** The order id you sent when creating the payment. The README says in which field. */
   reference: string
   /** What the provider answered. */
   raw: Record<string, unknown>
@@ -39,22 +42,47 @@ export interface Store {
 export type Raw = Record<string, unknown>
 export const record = (value: unknown): Raw =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Raw) : {}
+export const records = (value: unknown): Raw[] => (Array.isArray(value) ? value.map(record) : [])
 export const text = (value: unknown): string =>
   typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 export const amount = (value: unknown): number => Math.round((Number(value) || 0) * 100) / 100
+export const cents = (value: unknown): number => amount((Number(value) || 0) / 100)
 
 export interface Notice {
   header(name: string): string
   query: URLSearchParams
   body: Raw
+  /** The body as it came. Undefined when a framework has already read it. */
+  raw: string | undefined
 }
+
+/** Something this package found by itself, so where it happened in the code does not matter. */
+export class Problem extends Error {}
+/** A real notice this package cannot handle right. Sending it again would not help. */
+export class Unsupported extends Problem {}
+
+/** Asks the provider. Undefined when it does not know the address. */
+export type Get = (url: string, headers?: Record<string, string>) => Promise<Raw | undefined>
 
 export interface Service {
   name: Provider
-  verify(notice: Notice): boolean
+  verify(notice: Notice, get: Get): boolean | Promise<boolean>
   /** Id of the payment, or an empty string when the notice is about something else. */
-  paymentId(notice: Notice): string
-  request(id: string): { url: string; headers: Record<string, string> }
+  paymentId(notice: Notice, get: Get): string | Promise<string>
+  /** Asks for the payment, because a notice may be old or out of order. */
+  load(id: string, get: Get, notice: Notice): Promise<Raw | undefined>
   /** Undefined when the status is new to this version. */
-  read(raw: Raw): Omit<Payment, 'provider' | 'raw'> | undefined
+  read(
+    raw: Raw,
+    notice: Notice,
+  ): (Omit<Payment, 'provider' | 'raw' | 'currency'> & { currency?: string }) | undefined
+}
+
+/** For the providers that sign the exact bytes of the body. */
+export function untouched({ raw }: Notice, name: string): string {
+  if (raw !== undefined) return raw
+  throw new Problem(
+    `O aviso do ${name} só pode ser conferido com o corpo original. ` +
+      'No Express, coloque a rota da pagou antes de app.use(express.json())',
+  )
 }

@@ -1,18 +1,47 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { abacatepay, type AbacatePayOptions } from './abacatepay.ts'
 import { asaas, type AsaasOptions } from './asaas.ts'
 import { mercadopago, type MercadoPagoOptions } from './mercadopago.ts'
+import { pagarme, type PagarmeOptions } from './pagarme.ts'
+import { pagbank, type PagBankOptions } from './pagbank.ts'
 import { memoryStore } from './store.ts'
-import { record, type Notice, type Payment, type Raw, type Service, type Store } from './types.ts'
+import { stripe, type StripeOptions } from './stripe.ts'
+import {
+  Problem,
+  record,
+  Unsupported,
+  type Get,
+  type Notice,
+  type Payment,
+  type Provider,
+  type Raw,
+  type Service,
+  type Store,
+} from './types.ts'
+import { woovi, type WooviOptions } from './woovi.ts'
 
 export { memoryStore, postgresStore, POSTGRES_TABLE, type Query } from './store.ts'
-export type { AsaasOptions, MercadoPagoOptions }
+export type {
+  AbacatePayOptions,
+  AsaasOptions,
+  MercadoPagoOptions,
+  PagarmeOptions,
+  PagBankOptions,
+  StripeOptions,
+  WooviOptions,
+}
 export type { Method, Payment, Provider, Status, Store } from './types.ts'
 
 export interface Options {
   mercadopago?: MercadoPagoOptions
   asaas?: AsaasOptions
+  stripe?: StripeOptions
+  pagbank?: PagBankOptions
+  pagarme?: PagarmeOptions
+  abacatepay?: AbacatePayOptions
+  woovi?: WooviOptions
   /**
    * The customer paid. Runs once in the life of a payment, so it is the place to release the order.
    *
@@ -39,9 +68,6 @@ interface Answer {
   status: number
   message: string
 }
-
-/** Something this package found by itself, so where it happened in the code does not matter. */
-class Problem extends Error {}
 
 interface Result {
   message: string
@@ -74,25 +100,46 @@ export function pagou(options: Options): Webhook {
   // `next build` loads every route, usually where there are no keys. The server loads it again.
   if (process.env['NEXT_PHASE'] === 'phase-production-build') return BUILDING
   const services: Service[] = []
-  if (options.mercadopago) {
-    need('mercadopago', options.mercadopago, ['accessToken', 'webhookSecret'])
-    services.push(mercadopago(options.mercadopago))
+  function add<T extends object>(
+    name: Provider,
+    given: T | undefined,
+    create: (given: T) => Service,
+    fields: (keyof T & string)[],
+  ) {
+    if (!given) return
+    need(name, given, fields)
+    services.push(create(given))
   }
-  if (options.asaas) {
-    need('asaas', options.asaas, ['apiKey', 'webhookToken'])
-    services.push(asaas(options.asaas))
-  }
-  if (!services.length) throw new Error('pagou: configure mercadopago, asaas ou os dois')
+  add('mercadopago', options.mercadopago, mercadopago, ['accessToken', 'webhookSecret'])
+  add('asaas', options.asaas, asaas, ['apiKey', 'webhookToken'])
+  add('stripe', options.stripe, stripe, ['secretKey', 'webhookSecret'])
+  add('pagbank', options.pagbank, pagbank, ['token'])
+  add('pagarme', options.pagarme, pagarme, ['secretKey', 'webhookToken'])
+  add('abacatepay', options.abacatepay, abacatepay, ['apiKey', 'webhookSecret'])
+  add('woovi', options.woovi, woovi, ['appId'])
+  if (!services.length) throw new Error('pagou: configure pelo menos um serviço, como mercadopago')
   if (typeof onPaid !== 'function') throw new Error('pagou: falta a função onPaid')
 
   async function receive(notice: Notice): Promise<Answer> {
-    const name = notice.header('asaas-access-token') ? 'asaas' : 'mercadopago'
+    // PagBank tells what happens after the sale in an old format, with no signature and no order.
+    if (notice.body['notificationCode'] && options.pagbank) {
+      return { status: 200, message: 'ignored: old format' }
+    }
+    const name = sender(notice)
     const service = services.find((candidate) => candidate.name === name)
-    if (!service?.verify(notice)) {
+    if (!service) {
+      const why = name
+        ? `o ${name} não está configurado`
+        : 'não veio a assinatura de nenhum serviço'
+      report(new Problem(`Aviso recusado: ${why}`))
+      return { status: 401, message: 'invalid signature' }
+    }
+    const get: Get = (url, headers) => ask(service.name, url, headers)
+    if (!(await service.verify(notice, get))) {
       report(new Problem(`Aviso recusado: a assinatura do ${name} não confere ou não veio`))
       return { status: 401, message: 'invalid signature' }
     }
-    const id = service.paymentId(notice)
+    const id = await service.paymentId(notice, get)
     if (!id) return { status: 200, message: 'ignored: not about a payment' }
 
     const key = `${name}:${id}`
@@ -106,7 +153,7 @@ export function pagou(options: Options): Webhook {
     }
     let result: Result
     try {
-      result = await handle(service, id, notice, held.state)
+      result = await handle(service, id, get, notice, held.state)
     } catch (error) {
       // If this fails too, the payment is free again after `lockMs`.
       await store.release(key, token).catch(() => undefined)
@@ -120,10 +167,11 @@ export function pagou(options: Options): Webhook {
   async function handle(
     service: Service,
     id: string,
+    get: Get,
     notice: Notice,
     state: string | null,
   ): Promise<Result> {
-    const raw = await load(service, id)
+    const raw = await service.load(id, get, notice)
     if (!raw) {
       // The "simulate" button of the Mercado Pago panel sends a payment that does not exist.
       if (notice.body['live_mode'] === false) return { message: 'ignored: a test' }
@@ -131,14 +179,14 @@ export function pagou(options: Options): Webhook {
         `O ${service.name} não conhece o pagamento ${id}. A chave é da mesma conta?`,
       )
     }
-    const read = service.read(raw)
+    const read = service.read(raw, notice)
     if (!read) {
       // Sending it again would not help, and Asaas stops the whole queue after 15 failures.
       const problem = 'tem uma situação que esta versão não conhece'
       report(new Problem(`O pagamento ${id} do ${service.name} ${problem}`))
       return { message: 'ignored: unknown status' }
     }
-    const payment: Payment = { provider: service.name, ...read, raw }
+    const payment: Payment = { provider: service.name, currency: 'BRL', ...read, raw }
     const before = remember(state)
     if (before.status === payment.status && before.refunded === payment.refunded) {
       return { message: 'already handled' }
@@ -158,6 +206,10 @@ export function pagou(options: Options): Webhook {
     try {
       return await receive(await read())
     } catch (error) {
+      if (error instanceof Unsupported) {
+        report(error)
+        return { status: 200, message: 'ignored: not supported yet' }
+      }
       if (error instanceof BadRequest) return { status: error.status, message: error.message }
       report(error instanceof Error ? error : new Error(String(error)))
       return { status: 500, message: 'failed: send it again later' }
@@ -166,21 +218,29 @@ export function pagou(options: Options): Webhook {
 
   return {
     async fetch(request) {
-      const { status, message } = await answer(async () => ({
-        header: (name) => request.headers.get(name) ?? '',
-        query: new URL(request.url).searchParams,
-        body: parse(await collect(request.body ?? [])),
-      }))
+      const { status, message } = await answer(async () => {
+        const raw = (await collect(request.body ?? [])).toString()
+        return {
+          header: (name) => request.headers.get(name) ?? '',
+          query: new URL(request.url).searchParams,
+          body: parse(raw),
+          raw,
+        }
+      })
       return Response.json({ message }, { status })
     },
     async node(request, response) {
       const { status, message } = await answer(async () => {
         // Express changes `url` inside routers and may have read the body already.
-        const { originalUrl, body } = request as { originalUrl?: string; body?: unknown }
+        const { originalUrl, body, rawBody } = request as Read
+        const whole = rawBody ?? body ?? (await collect(request))
+        const raw =
+          typeof whole === 'string' || Buffer.isBuffer(whole) ? whole.toString() : undefined
         return {
           header: (name) => [request.headers[name]].flat()[0] ?? '',
           query: new URL(originalUrl ?? request.url ?? '/', 'http://localhost').searchParams,
-          body: parse(body ?? (await collect(request))),
+          body: raw === undefined ? record(body) : parse(raw),
+          raw,
         }
       })
       response.statusCode = status
@@ -188,6 +248,25 @@ export function pagou(options: Options): Webhook {
       response.end(JSON.stringify({ message }))
     },
   }
+}
+
+/** What Express and the platforms built on it may add to the request. */
+interface Read {
+  originalUrl?: string
+  body?: unknown
+  rawBody?: unknown
+}
+
+/** Each provider leaves its own mark, so one address can receive from all of them. */
+function sender({ header, query }: Notice): Provider | undefined {
+  if (header('asaas-access-token')) return 'asaas'
+  if (header('stripe-signature')) return 'stripe'
+  if (header('x-authenticity-token')) return 'pagbank'
+  // It also sends `x-webhook-signature`, so it comes before Woovi.
+  if (header('x-webhook-secret') || query.has('webhookSecret')) return 'abacatepay'
+  if (header('x-webhook-signature')) return 'woovi'
+  if (header('x-signature')) return 'mercadopago'
+  return query.has('pagarme') ? 'pagarme' : undefined
 }
 
 const BUILDING: Webhook = {
@@ -218,19 +297,16 @@ function need(name: string, given: object, fields: string[]): void {
   }
 }
 
-async function load(service: Service, id: string): Promise<Raw | undefined> {
-  const { url, headers } = service.request(id)
+async function ask(name: Provider, url: string, headers = {}): Promise<Raw | undefined> {
   const response = await fetch(url, {
-    headers,
+    headers: { 'user-agent': 'pagou', ...headers },
     // A redirect would take the key somewhere else.
     redirect: 'error',
     signal: AbortSignal.timeout(FETCH_MS),
   })
   if (response.status === 404) return undefined
   if (!response.ok) {
-    throw new Problem(
-      `O ${service.name} respondeu ${response.status} ao consultar o pagamento ${id}`,
-    )
+    throw new Problem(`O ${name} respondeu ${response.status} em ${new URL(url).pathname}`)
   }
   return record(await response.json())
 }
@@ -246,11 +322,11 @@ async function collect(stream: AsyncIterable<Uint8Array> | Iterable<Uint8Array>)
   return Buffer.concat(chunks)
 }
 
-function parse(body: unknown): Raw {
-  if (!Buffer.isBuffer(body) && typeof body !== 'string') return record(body)
-  if (!body.length) return {}
+function parse(raw: string): Raw {
+  if (!raw) return {}
+  if (raw.startsWith('notificationCode=')) return Object.fromEntries(new URLSearchParams(raw))
   try {
-    return record(JSON.parse(body.toString()))
+    return record(JSON.parse(raw))
   } catch {
     throw new BadRequest(400, 'body is not JSON')
   }

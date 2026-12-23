@@ -221,6 +221,9 @@ importers:
       prettier:
         specifier: ^3.10.3
         version: 3.10.3
+      stripe:
+        specifier: ^23.4.0
+        version: 23.4.0(@types/node@22.20.8)
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -984,6 +987,15 @@ packages:
   statuses@2.0.2:
     resolution: {integrity: sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==}
     engines: {node: '>= 0.8'}
+
+  stripe@23.4.0:
+    resolution: {integrity: sha512-9TCSxe0M1pQheiq1CwF0at7AOLZn3FWQma5KOk3k239jNZRMbknTsMeNPQO2xCxXEzDAoYn9LNznScfroZq91A==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@types/node': '>=20'
+    peerDependenciesMeta:
+      '@types/node':
+        optional: true
 
   tinyglobby@0.2.17:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
@@ -1871,6 +1883,10 @@ snapshots:
   split2@4.2.0: {}
 
   statuses@2.0.2: {}
+
+  stripe@23.4.0(@types/node@22.20.8):
+    optionalDependencies:
+      '@types/node': 22.20.8
 
   tinyglobby@0.2.17:
     dependencies:

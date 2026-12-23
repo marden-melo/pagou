@@ -56,10 +56,10 @@ export function mercadopago(options: MercadoPagoOptions): Service {
       const type = text(notice.body['type']) || notice.query.get('type')
       return type === 'payment' ? dataId(notice) : ''
     },
-    request: (id) => ({
-      url: `${baseUrl}/v1/payments/${encodeURIComponent(id)}`,
-      headers: { authorization: `Bearer ${accessToken}` },
-    }),
+    load: (id, get) =>
+      get(`${baseUrl}/v1/payments/${encodeURIComponent(id)}`, {
+        authorization: `Bearer ${accessToken}`,
+      }),
     read(raw) {
       const status = STATUS[text(raw['status'])]
       if (!status) return undefined

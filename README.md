@@ -1,6 +1,6 @@
 # pagou
 
-**Receba os avisos de pagamento do Mercado Pago e do Asaas sem liberar um pedido duas vezes e sem acreditar em aviso falso.**
+**Receba os avisos de pagamento do Mercado Pago, Asaas, Stripe, PagBank, Pagar.me, AbacatePay e Woovi sem liberar um pedido duas vezes e sem acreditar em aviso falso.**
 
 ```ts
 import { pagou } from 'pagou-webhook'
@@ -25,7 +25,7 @@ export const webhook = pagou({
 })
 ```
 
-Use um serviço ou os dois. O seu código é o mesmo.
+Use um serviço ou vários, no mesmo endereço. Se você trocar de serviço, o seu código continua igual.
 
 ## Instale
 
@@ -35,12 +35,30 @@ npm install pagou-webhook
 
 Funciona no Node.js 22.18 ou mais novo e não instala mais nada junto.
 
-O segredo do Mercado Pago fica em Suas integrações > Webhooks. O token do Asaas é o que você digitou ao criar o webhook, e não a chave da API.
+## Escolha os serviços
+
+| Serviço      | Configuração                                  | Onde vai o número do seu pedido        |
+| ------------ | --------------------------------------------- | -------------------------------------- |
+| Mercado Pago | `mercadopago: { accessToken, webhookSecret }` | `external_reference`                   |
+| Asaas        | `asaas: { apiKey, webhookToken }`             | `externalReference`                    |
+| Stripe       | `stripe: { secretKey, webhookSecret }`        | `metadata.reference`, no PaymentIntent |
+| PagBank      | `pagbank: { token, sandbox }`                 | `reference_id`, no pedido              |
+| Pagar.me     | `pagarme: { secretKey, webhookToken }`        | `code`                                 |
+| AbacatePay   | `abacatepay: { apiKey, webhookSecret }`       | `externalId`                           |
+| Woovi        | `woovi: { appId, sandbox }`                   | `correlationID`                        |
+
+- **Mercado Pago:** o segredo fica em Suas integrações > Webhooks.
+- **Asaas:** o `webhookToken` é o que você digitou ao criar o webhook, e não a chave da API.
+- **Stripe:** assine os eventos `payment_intent.*`, `charge.refunded` e `charge.dispute.*`. No Checkout, mande o número do pedido em `payment_intent_data.metadata.reference`.
+- **PagBank:** é o mesmo token da API. Use `sandbox: true` com o token de teste.
+- **Pagar.me:** os avisos não têm assinatura. Invente uma senha longa, use em `webhookToken` e cadastre o endereço com ela no fim: `https://sualoja.com/webhook?pagarme=SENHA`. Assine os eventos `charge.*`.
+- **AbacatePay:** use o webhook v2, com os eventos `checkout.*` e `transparent.*`.
+- **Woovi:** assine os eventos de cobrança e `PIX_TRANSACTION_REFUND_SENT_CONFIRMED`. Use `sandbox: true` com o AppID de teste.
 
 ## Ligue no seu sistema
 
 ```ts
-// Express
+// Express, antes de app.use(express.json())
 app.post('/webhook', webhook.node)
 
 // Next.js, em app/webhook/route.ts
@@ -49,6 +67,8 @@ export const POST = webhook.fetch
 // Hono
 app.post('/webhook', (c) => webhook.fetch(c.req.raw))
 ```
+
+Stripe, PagBank e Woovi assinam o texto exato do aviso, e o `express.json()` muda esse texto. Se a ordem estiver errada, a pagou diz isso no erro.
 
 ## O que ela resolve
 
@@ -73,13 +93,14 @@ Só `onPaid` é obrigatória. Se a sua função der erro, o serviço manda o avi
 
 | Campo       | O que é                                                                                                      |
 | ----------- | ------------------------------------------------------------------------------------------------------------ |
-| `provider`  | `mercadopago` ou `asaas`                                                                                     |
+| `provider`  | O nome do serviço, como `mercadopago`                                                                        |
 | `id`        | O número do pagamento no serviço                                                                             |
 | `status`    | `waiting`, `authorized`, `paid`, `refused`, `expired`, `cancelled`, `refunded`, `disputed` ou `charged_back` |
-| `amount`    | O valor, em reais                                                                                            |
+| `amount`    | O valor, em reais e não em centavos                                                                          |
 | `refunded`  | Quanto já foi devolvido, em reais. Com estorno de uma parte, o `status` continua `paid`                      |
 | `method`    | `pix`, `card`, `boleto` ou `other`                                                                           |
-| `reference` | O número do pedido que você mandou em `external_reference` ou `externalReference`                            |
+| `currency`  | A moeda. É `BRL`, a não ser que você cobre em outra pela Stripe                                              |
+| `reference` | O número do seu pedido                                                                                       |
 | `raw`       | A resposta completa do serviço                                                                               |
 
 Confira o `amount` com o valor do pedido antes de liberar.
@@ -109,11 +130,18 @@ Usa outro banco? Escreva as funções `lock` e `release` do tipo `Store`. O arqu
 
 - Se o servidor cair depois do seu código terminar e antes de a pagou anotar isso, o seu código roda de novo. Para fechar essa brecha, faça a mudança no pedido só se ele ainda não estiver pago.
 - Sua função tem 60 segundos (`lockMs`), mas o Mercado Pago espera a resposta por 22. Mande tarefas demoradas para uma fila.
-- No Mercado Pago, ela trata os avisos do tipo `payment`. Os de Orders, assinaturas e o IPN antigo ficam de fora.
+- **Mercado Pago:** ela trata os avisos do tipo `payment`. Os de Orders, assinaturas e o IPN antigo ficam de fora.
+- **PagBank:** estornos e contestações chegam em um formato antigo, sem assinatura e sem o número do pedido. A pagou não consegue usar esses avisos, então não conte com `onRefund` nesse serviço.
+- **Pagar.me:** contestações só aparecem para clientes PSP, os únicos que recebem a situação `chargedback`.
+- **AbacatePay:** assinaturas e links de pagamento ficam de fora, porque as vendas repetem o mesmo número. Quando chega um, a pagou avisa em `onError`.
+- **Woovi:** contestações de Pix (MED) ficam de fora.
+- **Efí, Inter e Cora** pedem um certificado para conversar com o servidor deles e ainda não funcionam aqui.
 
 ## Teste sem gastar
 
-A [maquininha](https://github.com/marden-melo/maquininha) envia avisos repetidos, falsos e fora de ordem no seu computador. É com ela que a pagou é testada.
+A [maquininha](https://github.com/marden-melo/maquininha) envia avisos repetidos, falsos e fora de ordem no seu computador. Ela simula o Mercado Pago e o Asaas.
+
+Nos outros serviços, os testes da pagou usam os exemplos da documentação oficial. Nenhum serviço foi testado ainda com conta real: faça uma venda de teste antes de abrir a loja.
 
 ## Contribuir
 
@@ -125,4 +153,4 @@ A pagou é grátis e vai continuar assim. Se ela ajudou você, dá para [apoiar 
 
 ## Licença
 
-[MIT](LICENSE). Projeto independente, sem ligação com o Mercado Pago ou o Asaas.
+[MIT](LICENSE). Projeto independente, sem ligação com os serviços citados.

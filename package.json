@@ -1,11 +1,18 @@
 {
   "name": "pagou-webhook",
-  "version": "0.1.0",
-  "description": "Receba avisos de pagamento do Mercado Pago e do Asaas sem liberar pedido duas vezes nem acreditar em aviso falso",
+  "version": "0.2.0",
+  "description": "Receba avisos de pagamento do Mercado Pago, Asaas, Stripe, PagBank, Pagar.me, AbacatePay e Woovi sem liberar pedido duas vezes nem acreditar em aviso falso",
   "keywords": [
     "mercado-pago",
     "mercadopago",
     "asaas",
+    "stripe",
+    "pagbank",
+    "pagseguro",
+    "pagarme",
+    "abacatepay",
+    "woovi",
+    "openpix",
     "pix",
     "webhook",
     "pagamento",
@@ -62,6 +69,7 @@
     "pg": "^8.23.1",
     "postgres": "^4.3.0",
     "prettier": "^3.10.3",
+    "stripe": "^23.4.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.77.0"
   }

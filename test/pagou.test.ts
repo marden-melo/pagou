@@ -284,7 +284,7 @@ test('answers well to what is not a payment notice', async () => {
 
 test('complains at the start about missing settings', () => {
   const onPaid = () => undefined
-  assert.throws(() => pagou({ onPaid }), /configure mercadopago/)
+  assert.throws(() => pagou({ onPaid }), /configure pelo menos um serviço/)
   const asaas = { apiKey: 'x', webhookToken: '' }
   assert.throws(() => pagou({ onPaid, asaas }), /asaas\.webhookToken está vazio/)
   const mercadopago = { accessToken: undefined as unknown as string, webhookSecret: 'x' }
