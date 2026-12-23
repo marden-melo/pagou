@@ -99,7 +99,7 @@ test('a late payment is paid, and a removed one is cancelled', async () => {
     reply = next
     await webhook.fetch(notice())
   }
-  reply = asaas('PENDING', { deleted: true })
+  reply = asaas('PENDING', { id: 'pay_2', deleted: true })
   await webhook.fetch(notice('pay_2'))
   assert.deepEqual(seen, ['onUpdate expired 0', 'onPaid paid 0', 'onUpdate cancelled 0'])
 })
