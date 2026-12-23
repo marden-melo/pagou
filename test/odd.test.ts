@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer, request as httpRequest, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after, before, beforeEach, test } from 'node:test'
+import { PGlite } from '@electric-sql/pglite'
+import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
+import pg from 'pg'
+import postgres from 'postgres'
+import {
+  memoryStore,
+  pagou,
+  postgresStore,
+  POSTGRES_TABLE,
+  type Options,
+  type Payment,
+  type Store,
+} from '../src/index.ts'
+
+/** Answers what the test asks for, including what the simulator never does. */
+let provider: Server
+let reply: { status: number; body: unknown; headers?: Record<string, string> }
+let asked: { url: string; headers: Record<string, unknown> }[]
+let baseUrl: string
+let seen: string[]
+let errors: string[]
+
+before(async () => {
+  provider = createServer((request, response) => {
+    asked.push({ url: request.url!, headers: request.headers })
+    response.writeHead(reply.status, reply.headers)
+    response.end(typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body))
+  }).listen(0)
+  await once(provider, 'listening')
+  baseUrl = `http://localhost:${(provider.address() as AddressInfo).port}`
+})
+after(() => provider.close())
+beforeEach(() => {
+  asked = []
+  seen = []
+  errors = []
+})
+
+const note = (event: string) => (payment: Payment) =>
+  void seen.push(`${event} ${payment.status} ${payment.refunded}`)
+const options = (extra: Partial<Options> = {}): Options => ({
+  asaas: { apiKey: 'key', webhookToken: 'token', baseUrl },
+  onPaid: note('onPaid'),
+  onRefund: note('onRefund'),
+  onUpdate: note('onUpdate'),
+  onError: (error) => void errors.push(error.message),
+  ...extra,
+})
+const notice = (id = 'pay_1', body: object = {}) =>
+  new Request('http://shop.test/webhook', {
+    method: 'POST',
+    headers: { 'asaas-access-token': 'token' },
+    body: JSON.stringify({ event: 'PAYMENT_UPDATED', payment: { id }, ...body }),
+  })
+const asaas = (status: string, extra = {}) => ({
+  status: 200,
+  body: { id: 'pay_1', status, value: 100, billingType: 'CREDIT_CARD', ...extra },
+})
+const refund = (value: number, status = 'DONE') => ({ value, status })
+
+test('onPaid runs once, even when the payment leaves "paid" and comes back', async () => {
+  const webhook = pagou(options())
+  for (const next of [
+    asaas('PENDING'),
+    asaas('CONFIRMED'),
+    asaas('RECEIVED'),
+    asaas('CHARGEBACK_REQUESTED'),
+    asaas('CHARGEBACK_DISPUTE'),
+    asaas('RECEIVED'),
+    asaas('RECEIVED', { refunds: [refund(10, 'PENDING')] }),
+    asaas('RECEIVED', { refunds: [refund(10)] }),
+    asaas('RECEIVED', { refunds: [refund(10), refund(20.1)] }),
+    asaas('REFUND_IN_PROGRESS', { refunds: [refund(10), refund(20.1)] }),
+    asaas('REFUNDED', { refunds: [refund(10), refund(20.1), refund(69.9)] }),
+  ]) {
+    reply = next
+    assert.equal((await webhook.fetch(notice())).status, 200)
+  }
+  assert.deepEqual(seen, [
+    'onUpdate waiting 0',
+    'onPaid paid 0',
+    'onUpdate disputed 0',
+    'onUpdate paid 0',
+    'onRefund paid 10',
+    'onRefund paid 30.1',
+    'onRefund refunded 100',
+  ])
+  assert.deepEqual(errors, [])
+})
+
+test('a late payment is paid, and a removed one is cancelled', async () => {
+  const webhook = pagou(options())
+  for (const next of [asaas('OVERDUE'), asaas('RECEIVED')]) {
+    reply = next
+    await webhook.fetch(notice())
+  }
+  reply = asaas('PENDING', { deleted: true })
+  await webhook.fetch(notice('pay_2'))
+  assert.deepEqual(seen, ['onUpdate expired 0', 'onPaid paid 0', 'onUpdate cancelled 0'])
+})
+
+test('a payment first seen when already refunded never runs onPaid', async () => {
+  reply = asaas('REFUNDED')
+  await pagou(options()).fetch(notice())
+  assert.deepEqual(seen, ['onRefund refunded 100'])
+})
+
+test('onRefund and onUpdate can be left out', async () => {
+  const { asaas: service, onPaid, onError } = options()
+  const webhook = pagou({ asaas: service!, onPaid, onError: onError! })
+  for (const status of ['PENDING', 'RECEIVED', 'REFUNDED']) {
+    reply = asaas(status)
+    assert.equal((await webhook.fetch(notice())).status, 200)
+  }
+  assert.deepEqual(seen, ['onPaid paid 0'])
+})
+
+test('when the provider answers badly, the notice comes back later', async () => {
+  const webhook = pagou(options())
+  for (const [next, message] of [
+    [{ status: 401, body: {} }, /respondeu 401/],
+    [{ status: 500, body: '<html>' }, /respondeu 500/],
+    [{ status: 404, body: {} }, /não conhece o pagamento/],
+    [{ status: 200, body: '<html>' }, /JSON/],
+    [{ status: 302, body: '', headers: { location: `${baseUrl}/other` } }, /fetch failed/],
+  ] as const) {
+    asked = []
+    reply = next
+    assert.equal((await webhook.fetch(notice())).status, 500)
+    assert.match(errors.pop()!, message)
+    assert.equal(asked.length, 1)
+  }
+  reply = asaas('RECEIVED')
+  assert.equal((await webhook.fetch(notice())).status, 200)
+  assert.deepEqual(seen, ['onPaid paid 0'])
+  assert.equal(asked.at(-1)!.headers['access_token'], 'key')
+})
+
+test('a status from the future is reported and does not stop the queue', async () => {
+  reply = asaas('SOMETHING_NEW')
+  assert.equal((await pagou(options()).fetch(notice())).status, 200)
+  assert.match(errors[0]!, /não conhece/)
+  assert.deepEqual(seen, [])
+})
+
+test('an id can never leave the payments route', async () => {
+  reply = { status: 404, body: {} }
+  await pagou(options()).fetch(notice('../customers?x=1#'))
+  assert.equal(asked[0]!.url, '/v3/payments/..%2Fcustomers%3Fx%3D1%23')
+})
+
+test('a store that fails never loses a payment', async () => {
+  const real = memoryStore()
+  let broken: 'lock' | 'release' | '' = 'lock'
+  const store: Store = {
+    lock: async (...args) => {
+      if (broken === 'lock') throw new Error('no database')
+      return real.lock(...args)
+    },
+    release: async (...args) => {
+      if (broken === 'release') throw new Error('no database')
+      return real.release(...args)
+    },
+  }
+  const webhook = pagou(options({ store, lockMs: 30 }))
+  reply = asaas('RECEIVED')
+  assert.equal((await webhook.fetch(notice())).status, 500)
+  assert.deepEqual(seen, [])
+  broken = 'release'
+  assert.equal((await webhook.fetch(notice())).status, 500)
+  broken = ''
+  assert.equal((await webhook.fetch(notice())).status, 200)
+  assert.equal((await webhook.fetch(notice())).status, 200)
+  // The known limit: it ran, but there was no way to write that down.
+  assert.deepEqual(seen, ['onPaid paid 0', 'onPaid paid 0'])
+})
+
+test('a broken onError does not change the answer', async () => {
+  const onError = () => {
+    throw new Error('logger')
+  }
+  const webhook = pagou(options({ onError }))
+  const forged = new Request('http://shop.test', { method: 'POST', body: '{}' })
+  assert.equal((await webhook.fetch(forged)).status, 401)
+})
+
+test('works with node:http without any framework, and survives a cut connection', async () => {
+  reply = asaas('RECEIVED')
+  const webhook = pagou(options())
+  const shop = createServer(webhook.node).listen(0)
+  await once(shop, 'listening')
+  const { port } = shop.address() as AddressInfo
+  const headers = { 'asaas-access-token': 'token' }
+  const cut = httpRequest({ port, method: 'POST', headers: { ...headers, 'content-length': 99 } })
+  cut.on('error', () => undefined)
+  cut.write('{"event"')
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  cut.destroy()
+  const response = await fetch(`http://localhost:${port}/`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ event: 'PAYMENT_RECEIVED', payment: { id: 'pay_1' } }),
+  })
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { message: 'handled' })
+  assert.deepEqual(seen, ['onPaid paid 0'])
+  shop.close()
+})
+
+test('the Postgres store works through pg and postgres.js', async () => {
+  const db = await PGlite.create()
+  const server = new PGLiteSocketServer({ db, port: 0, maxConnections: 5 })
+  await server.start()
+  const [, port] = /:(\d+)$/.exec(server.getServerConn())!
+  const url = `postgres://postgres:postgres@127.0.0.1:${port}/postgres`
+  const pool = new pg.Pool({ connectionString: url, max: 1, ssl: false })
+  const sql = postgres(url, { max: 1, ssl: false })
+  await pool.query(POSTGRES_TABLE)
+  const stores = {
+    pg: postgresStore((text, values) => pool.query(text, values)),
+    postgres: postgresStore((text, values) => sql.unsafe(text, values)),
+  }
+  for (const [name, store] of Object.entries(stores)) {
+    assert.deepEqual(await store.lock(name, 'one', 5_000), { state: null }, name)
+    assert.equal(await store.lock(name, 'two', 5_000), null, name)
+    await store.release(name, 'one', 'paid:0:paid')
+    assert.deepEqual(await store.lock(name, 'two', 5_000), { state: 'paid:0:paid' }, name)
+    await store.release(name, 'two')
+    assert.deepEqual(await store.lock(name, 'three', 5_000), { state: 'paid:0:paid' }, name)
+  }
+  await pool.end()
+  await sql.end()
+  await server.stop()
+  await db.close()
+})
