@@ -507,6 +507,28 @@ test('woovi: a new key is read, and forged notices do not make it ask every time
   assert.equal(reads(), 2)
 })
 
+test('woovi: when the keys do not come, the notice is not refused and works later', async () => {
+  const webhook = pagou(options())
+  const { notice, state } = cases['woovi']!
+  for (const reply of [undefined, { public_keys: [] }]) {
+    replies['/api/v1/webhook/public-keys'] = reply
+    assert.equal((await webhook.fetch(request(notice()))).status, 500)
+    assert.match(errors.pop()!, /não informou a chave/)
+  }
+  state('paid')
+  assert.equal((await webhook.fetch(request(notice()))).status, 200)
+  assert.equal(seen.length, 1)
+})
+
+test('an answer that does not tell which payment it is about releases nothing', async () => {
+  const webhook = pagou(options())
+  replies[INTENT] = { ...intent('succeeded'), id: 'pi_other' }
+  const { notice } = cases['stripe']!
+  assert.equal((await webhook.fetch(request(notice()))).status, 500)
+  assert.match(errors[0]!, /não respondeu sobre o pagamento pi_1/)
+  assert.deepEqual(seen, [])
+})
+
 test('a notice from a service that was not set up says which one', async () => {
   const { stripe, ...others } = options()
   assert.ok(stripe)

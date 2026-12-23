@@ -1,6 +1,7 @@
 import { createVerify } from 'node:crypto'
 import {
   cents,
+  Problem,
   record,
   records,
   text,
@@ -38,8 +39,12 @@ export function woovi(options: WooviOptions): Service {
   async function publicKeys(get: Get, maxAge: number): Promise<string[]> {
     if (!keys || Date.now() - keys.at > maxAge) {
       const answer = await get(`${baseUrl}/api/v1/webhook/public-keys`)
-      const list = records(answer?.['public_keys']).map(({ key }) => text(key))
-      keys = { list: list.filter(Boolean), at: Date.now() }
+      const list = records(answer?.['public_keys'])
+        .map(({ key }) => text(key))
+        .filter(Boolean)
+      // Without this, one bad answer would refuse every real notice until the next read.
+      if (!list.length) throw new Problem('A woovi não informou a chave que assina os avisos')
+      keys = { list, at: Date.now() }
     }
     return keys.list
   }

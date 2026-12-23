@@ -186,6 +186,9 @@ export function pagou(options: Options): Webhook {
       report(new Problem(`O pagamento ${id} do ${service.name} ${problem}`))
       return { message: 'ignored: unknown status' }
     }
+    if (read.id !== id) {
+      throw new Problem(`O ${service.name} não respondeu sobre o pagamento ${id}`)
+    }
     const payment: Payment = { provider: service.name, currency: 'BRL', ...read, raw }
     const before = remember(state)
     if (before.status === payment.status && before.refunded === payment.refunded) {
