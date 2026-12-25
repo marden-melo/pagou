@@ -46,7 +46,9 @@ export function pagarme(options: PagarmeOptions): Service {
       const status = STATUS[text(raw['status'])]
       if (!status) return undefined
       // Pagar.me calls "cancelled" both what was never paid and what was given back.
-      const refunded = Number(raw['paid_amount']) > 0 ? cents(raw['canceled_amount']) : 0
+      const returned = Number(raw['paid_amount']) > 0 ? cents(raw['canceled_amount']) : 0
+      // The charge does not tell how much a chargeback took.
+      const refunded = status === 'charged_back' ? cents(raw['amount']) : returned
       return {
         id: text(raw['id']),
         status: status === 'cancelled' && refunded > 0 ? 'refunded' : status,

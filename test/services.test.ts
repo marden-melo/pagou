@@ -394,6 +394,7 @@ test('stripe: disputes, declined cards and currencies without cents', async () =
     seen.map(([event, { status }]) => `${event} ${status}`),
     ['update refused', 'paid paid', 'update disputed', 'update paid', 'refund charged_back'],
   )
+  assert.equal(seen[4]![1].refunded, 49.9)
   assert.equal(seen[1]![1].method, 'card')
   seen = []
   replies[INTENT.replace('pi_1', 'pi_2')] = intent('succeeded', {}, { id: 'pi_2', currency: 'jpy' })
@@ -403,6 +404,39 @@ test('stripe: disputes, declined cards and currencies without cents', async () =
   await send('customer.created', { id: 'cus_1' })
   await send('charge.succeeded', { id: 'ch_1', payment_intent: null })
   assert.equal(seen.length, 1)
+})
+
+test('stripe: a lost dispute counts what the customer took back', async () => {
+  const body = JSON.stringify({
+    type: 'charge.dispute.closed',
+    data: { object: { payment_intent: 'pi_1' } },
+  })
+  for (const [returned, dispute, refunded] of [
+    [0, { amount: 4990, currency: 'brl' }, 49.9],
+    [0, { amount: 1000, currency: 'brl' }, 10],
+    [990, { amount: 1000, currency: 'brl' }, 19.9],
+    [990, { amount: 4990, currency: 'brl' }, 49.9],
+    [0, { amount: 1000, currency: 'usd' }, 49.9],
+  ] as const) {
+    seen = []
+    replies[INTENT] = intent('succeeded', { disputed: true, amount_refunded: returned })
+    replies['/v1/disputes?limit=1&payment_intent=pi_1'] = { data: [{ status: 'lost', ...dispute }] }
+    await pagou(options()).fetch(request({ body, headers: signStripe(body) }))
+    const [event, payment] = seen[0]!
+    assert.deepEqual(
+      [event, payment.status, payment.refunded],
+      ['refund', 'charged_back', refunded],
+      JSON.stringify(dispute),
+    )
+  }
+  assert.deepEqual(errors, [])
+})
+
+test('pagarme: a chargeback counts as everything given back', async () => {
+  replies['/core/v5/charges/ch_1'] = charge('chargedback')
+  await pagou(options()).fetch(request(cases['pagarme']!.notice()))
+  const [event, { status, refunded }] = seen[0]!
+  assert.deepEqual([event, status, refunded], ['refund', 'charged_back', 49.9])
 })
 
 test('pagbank: an order paid on the second try, and the old format', async () => {

@@ -91,19 +91,21 @@ Só `onPaid` é obrigatória. Se a sua função der erro, o serviço manda o avi
 
 ## O que cada função recebe
 
-| Campo       | O que é                                                                                                      |
-| ----------- | ------------------------------------------------------------------------------------------------------------ |
-| `provider`  | O nome do serviço, como `mercadopago`                                                                        |
-| `id`        | O número do pagamento no serviço                                                                             |
-| `status`    | `waiting`, `authorized`, `paid`, `refused`, `expired`, `cancelled`, `refunded`, `disputed` ou `charged_back` |
-| `amount`    | O valor, em reais e não em centavos                                                                          |
-| `refunded`  | Quanto já foi devolvido, em reais. Com estorno de uma parte, o `status` continua `paid`                      |
-| `method`    | `pix`, `card`, `boleto` ou `other`                                                                           |
-| `currency`  | A moeda. É `BRL`, a não ser que você cobre em outra pela Stripe                                              |
-| `reference` | O número do seu pedido                                                                                       |
-| `raw`       | A resposta completa do serviço                                                                               |
+| Campo       | O que é                                                                                                                       |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `provider`  | O nome do serviço, como `mercadopago`                                                                                         |
+| `id`        | O número do pagamento no serviço                                                                                              |
+| `status`    | `waiting`, `authorized`, `paid`, `refused`, `expired`, `cancelled`, `refunded`, `disputed` ou `charged_back`                  |
+| `amount`    | O valor, em reais e não em centavos                                                                                           |
+| `refunded`  | Quanto já voltou para o cliente, em reais. Com estorno de uma parte, o `status` continua `paid`. Inclui a contestação perdida |
+| `method`    | `pix`, `card`, `boleto` ou `other`                                                                                            |
+| `currency`  | A moeda. É `BRL`, a não ser que você cobre em outra pela Stripe                                                               |
+| `reference` | O número do seu pedido                                                                                                        |
+| `raw`       | A resposta completa do serviço                                                                                                |
 
 Confira o `amount` com o valor do pedido antes de liberar.
+
+Em uma contestação perdida, a Stripe informa quanto o cliente contestou. O Mercado Pago e a Pagar.me não informam no pagamento, então `refunded` vem com o valor inteiro.
 
 ## Em produção, use um banco
 
@@ -130,7 +132,7 @@ Usa outro banco? Escreva as funções `lock` e `release` do tipo `Store`. O arqu
 
 - Se o servidor cair depois do seu código terminar e antes de a pagou anotar isso, o seu código roda de novo. Para fechar essa brecha, faça a mudança no pedido só se ele ainda não estiver pago.
 - Sua função tem 60 segundos (`lockMs`), mas o Mercado Pago espera a resposta por 22. Mande tarefas demoradas para uma fila.
-- **Mercado Pago:** ela trata os avisos do tipo `payment`. Os de Orders, assinaturas e o IPN antigo ficam de fora.
+- **Mercado Pago:** ela trata os avisos do tipo `payment`. Os de Orders, assinaturas e o IPN antigo ficam de fora. Uma contestação em aberto chega em `onUpdate`, como `disputed`, e só vira `onRefund` se o cliente ganhar. Não confirmamos, com conta real, se ele sempre manda outro aviso de `payment` no fim: acompanhe as contestações também no painel dele.
 - **PagBank:** estornos e contestações chegam em um formato antigo, sem assinatura e sem o número do pedido. A pagou não consegue usar esses avisos, então não conte com `onRefund` nesse serviço.
 - **Pagar.me:** contestações só aparecem para clientes PSP, os únicos que recebem a situação `chargedback`.
 - **AbacatePay:** assinaturas e links de pagamento ficam de fora, porque as vendas repetem o mesmo número. Quando chega um, a pagou avisa em `onError`.

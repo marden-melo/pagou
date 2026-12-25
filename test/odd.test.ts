@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -15,6 +16,7 @@ import {
   type Options,
   type Payment,
   type Store,
+  type Webhook,
 } from '../src/index.ts'
 
 /** Answers what the test asks for, including what the simulator never does. */
@@ -91,6 +93,46 @@ test('onPaid runs once, even when the payment leaves "paid" and comes back', asy
     'onRefund refunded 100',
   ])
   assert.deepEqual(errors, [])
+})
+
+test('a chargeback at Mercado Pago is a refund only when the customer wins', async () => {
+  const mercadopago = { accessToken: 'token', webhookSecret: 'secret', baseUrl }
+  const send = async (webhook: Webhook) => {
+    const v1 = createHmac('sha256', 'secret').update('id:9;request-id:r;ts:1;').digest('hex')
+    const request = new Request('http://shop.test/webhook?data.id=9&type=payment', {
+      method: 'POST',
+      headers: { 'x-request-id': 'r', 'x-signature': `ts=1,v1=${v1}` },
+    })
+    assert.equal((await webhook.fetch(request)).status, 200, errors.join())
+  }
+  const payment = (status: string, status_detail: string) => ({
+    status: 200,
+    body: {
+      id: 9,
+      status,
+      status_detail,
+      transaction_amount: 100,
+      transaction_amount_refunded: 0,
+      payment_type_id: 'credit_card',
+    },
+  })
+  for (const [end, told] of [
+    ['settled', 'onRefund charged_back 100'],
+    ['reimbursed', 'onUpdate paid 0'],
+  ] as const) {
+    seen = []
+    const webhook = pagou(options({ mercadopago }))
+    for (const next of [
+      payment('approved', 'accredited'),
+      payment('charged_back', 'in_process'),
+      payment('charged_back', end),
+      payment('charged_back', end),
+    ]) {
+      reply = next
+      await send(webhook)
+    }
+    assert.deepEqual(seen, ['onPaid paid 0', 'onUpdate disputed 0', told])
+  }
 })
 
 test('a late payment is paid, and a removed one is cancelled', async () => {
