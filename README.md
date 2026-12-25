@@ -83,7 +83,7 @@ Stripe, PagBank e Woovi assinam o texto exato do aviso, e o `express.json()` mud
 ## Quando cada função roda
 
 - `onPaid`: o cliente pagou. Roda uma única vez por pagamento, mesmo que ele seja contestado e volte a ficar pago.
-- `onRefund`: estorno total, parcial ou contestação perdida. Em estornos parciais, roda a cada parte. Pode ser a primeira notícia de um pagamento estornado muito rápido.
+- `onRefund`: estorno total, parcial ou contestação perdida. Em estornos parciais, roda a cada parte. Se uma parte já tinha voltado quando o primeiro aviso chegou, roda logo depois de `onPaid`. Pode ser a primeira notícia de um pagamento estornado muito rápido.
 - `onUpdate`: qualquer outra mudança, como cobrança criada, recusada, vencida ou contestada.
 - `onError`: um aviso foi recusado ou algo falhou. Sem ela, a mensagem vai para o `console.error`.
 

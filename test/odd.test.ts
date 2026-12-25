@@ -110,6 +110,34 @@ test('a payment first seen when already refunded never runs onPaid', async () =>
   assert.deepEqual(seen, ['onRefund refunded 100'])
 })
 
+test('a part refunded before the first notice runs onPaid and then onRefund, once each', async () => {
+  reply = asaas('RECEIVED', { refunds: [refund(30)] })
+  const webhook = pagou(options())
+  for (let i = 0; i < 3; i++) assert.equal((await webhook.fetch(notice())).status, 200)
+  assert.deepEqual(seen, ['onPaid paid 30', 'onRefund paid 30'])
+
+  seen = []
+  const other = pagou(options())
+  const answers = await Promise.all(Array.from({ length: 10 }, () => other.fetch(notice())))
+  assert.ok(answers.every(({ status }) => status === 200))
+  assert.deepEqual(seen, ['onPaid paid 30', 'onRefund paid 30'])
+})
+
+test('when onRefund fails right after onPaid, only onRefund runs again', async () => {
+  reply = asaas('RECEIVED', { refunds: [refund(30)] })
+  let broken = true
+  const onRefund = (payment: Payment) => {
+    if (broken) throw new Error('database is down')
+    note('onRefund')(payment)
+  }
+  const webhook = pagou(options({ onRefund }))
+  assert.equal((await webhook.fetch(notice())).status, 500)
+  broken = false
+  assert.equal((await webhook.fetch(notice())).status, 200)
+  assert.equal((await webhook.fetch(notice())).status, 200)
+  assert.deepEqual(seen, ['onPaid paid 30', 'onRefund paid 30'])
+})
+
 test('onRefund and onUpdate can be left out', async () => {
   const { asaas: service, onPaid, onError } = options()
   const webhook = pagou({ asaas: service!, onPaid, onError: onError! })
