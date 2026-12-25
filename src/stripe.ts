@@ -78,18 +78,25 @@ export function stripe(options: StripeOptions): Service {
       const charge = record(raw['latest_charge'])
       const currency = text(raw['currency']).toUpperCase()
       const money = WHOLE.has(currency) ? amount : cents
-      const refunded = money(charge['amount_refunded'])
+      const value = money(raw['status'] === 'succeeded' ? raw['amount_received'] : raw['amount'])
+      let refunded = money(charge['amount_refunded'])
       if (raw['status'] === 'requires_payment_method' && raw['last_payment_error']) {
         status = 'refused'
       }
       if (status === 'paid') {
-        if (raw['dispute']) status = DISPUTE[text(record(raw['dispute'])['status'])] ?? 'disputed'
+        const dispute = record(raw['dispute'])
+        if (raw['dispute']) status = DISPUTE[text(dispute['status'])] ?? 'disputed'
         if (charge['refunded'] === true) status = 'refunded'
+        if (status === 'charged_back') {
+          // Stripe does not count it as a refund. The customer may dispute only a part.
+          const known = dispute['amount'] && dispute['currency'] === raw['currency']
+          refunded = Math.min(value, known ? amount(refunded + money(dispute['amount'])) : value)
+        }
       }
       return {
         id: text(raw['id']),
         status,
-        amount: money(raw['status'] === 'succeeded' ? raw['amount_received'] : raw['amount']),
+        amount: value,
         refunded,
         currency,
         method: METHOD[text(record(charge['payment_method_details'])['type'])] ?? 'other',
