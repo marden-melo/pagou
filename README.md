@@ -131,7 +131,7 @@ Usa outro banco? Escreva as funções `lock` e `release` do tipo `Store`. O arqu
 ## Limites
 
 - Se o servidor cair depois do seu código terminar e antes de a pagou anotar isso, o seu código roda de novo. Para fechar essa brecha, faça a mudança no pedido só se ele ainda não estiver pago.
-- Sua função tem 60 segundos (`lockMs`), mas o Mercado Pago espera a resposta por 22. Mande tarefas demoradas para uma fila.
+- Sua função tem 60 segundos (`lockMs`), mas o Mercado Pago espera a resposta por 22. Mande tarefas demoradas para uma fila. Se ela passar de `lockMs`, outro aviso pode rodar a função de novo, e a pagou conta isso em `onError`.
 - **Mercado Pago:** ela trata os avisos do tipo `payment`. Os de Orders, assinaturas e o IPN antigo ficam de fora. Uma contestação em aberto chega em `onUpdate`, como `disputed`, e só vira `onRefund` se o cliente ganhar. Não confirmamos, com conta real, se ele sempre manda outro aviso de `payment` no fim: acompanhe as contestações também no painel dele.
 - **PagBank:** estornos e contestações chegam em um formato antigo, sem assinatura e sem o número do pedido. A pagou não consegue usar esses avisos, então não conte com `onRefund` nesse serviço.
 - **Pagar.me:** contestações só aparecem para clientes PSP, os únicos que recebem a situação `chargedback`.
