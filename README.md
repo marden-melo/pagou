@@ -58,7 +58,7 @@ Funciona no Node.js 22.18 ou mais novo e não instala mais nada junto.
 ## Ligue no seu sistema
 
 ```ts
-// Express, antes de app.use(express.json())
+// Express, antes de app.use(express.json()) e de outros que leem o corpo
 app.post('/webhook', webhook.node)
 
 // Next.js, em app/webhook/route.ts
