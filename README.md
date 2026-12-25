@@ -109,7 +109,7 @@ Em uma contestação perdida, a Stripe informa quanto o cliente contestou. O Mer
 
 ## Em produção, use um banco
 
-Sem `store`, a memória do que já foi tratado some quando o sistema reinicia. Com Postgres, não:
+Sem `store`, a memória do que já foi tratado some quando o sistema reinicia e guarda só os 10 mil pagamentos mais recentes. Um aviso repetido de um pagamento esquecido roda `onPaid` de novo. Dá para aumentar com `memoryStore({ max: 100_000 })`. Com Postgres, nada disso acontece:
 
 ```ts
 import { pagou, postgresStore, POSTGRES_TABLE } from 'pagou-webhook'
