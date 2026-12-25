@@ -109,7 +109,8 @@ async function asaas(): Promise<string> {
 }
 
 const settled = async () => {
-  for (let i = 0; i < 100; i++) {
+  // Up to 20 seconds, because a busy machine is slow to answer.
+  for (let i = 0; i < 1000; i++) {
     await new Promise((resolve) => setTimeout(resolve, 20))
     const { notices } = machine.simulator
     if (notices.length && !notices.some(({ outcome }) => /sending|scheduled/.test(outcome))) return

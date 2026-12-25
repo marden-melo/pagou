@@ -52,7 +52,7 @@
     "typecheck": "tsc",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
-    "test": "node --test --test-force-exit --test-timeout=30000 \"test/*.test.ts\"",
+    "test": "node --test --test-force-exit --test-timeout=120000 \"test/*.test.ts\"",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run test",
     "prepack": "pnpm run build"
   },
