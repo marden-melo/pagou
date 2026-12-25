@@ -8,7 +8,8 @@ interface Entry {
 
 /**
  * Keeps everything in this process. Good for tests and for trying things out: a restart forgets
- * what was handled, and two servers do not see each other.
+ * what was handled, and two servers do not see each other. It also forgets the oldest payments when
+ * there are more than `max`, and a repeated notice about one of them runs `onPaid` again.
  */
 export function memoryStore({ max = 10_000 } = {}): Store {
   const entries = new Map<string, Entry>()
