@@ -250,6 +250,24 @@ test('a store that fails never loses a payment', async () => {
   assert.deepEqual(seen, ['onPaid paid 0', 'onPaid paid 0'])
 })
 
+test('a function that takes longer than lockMs is reported', async () => {
+  reply = asaas('RECEIVED')
+  const onPaid = async (payment: Payment) => {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    note('onPaid')(payment)
+  }
+  assert.equal((await pagou(options({ onPaid, lockMs: 20 })).fetch(notice())).status, 200)
+  assert.equal(errors.length, 1)
+  assert.match(errors[0]!, /pagamento pay_1 do asaas levou \d+ ms, mais que os 20 de lockMs/)
+  const failing = () => onPaid({} as Payment).then(() => Promise.reject(new Error('mine')))
+  errors = []
+  await pagou(options({ onPaid: failing, lockMs: 20 })).fetch(notice())
+  assert.equal(errors.length, 2)
+  errors = []
+  await pagou(options({ onPaid, lockMs: 60_000 })).fetch(notice())
+  assert.deepEqual(errors, [])
+})
+
 test('a broken onError does not change the answer', async () => {
   const onError = () => {
     throw new Error('logger')

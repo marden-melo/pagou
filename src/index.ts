@@ -148,10 +148,12 @@ export function pagou(options: Options): Webhook {
     const deadline = Date.now() + WAIT_MS
     for (;;) {
       const token = randomUUID()
+      let started = performance.now()
       let held = await store.lock(key, token, lockMs)
       while (!held) {
         if (Date.now() > deadline) return { status: 503, message: 'busy: send it again later' }
         await sleep(100)
+        started = performance.now()
         held = await store.lock(key, token, lockMs)
       }
       let result: Result
@@ -161,6 +163,16 @@ export function pagou(options: Options): Webhook {
         // If this fails too, the payment is free again after `lockMs`.
         await store.release(key, token).catch(() => undefined)
         throw error
+      } finally {
+        const took = performance.now() - started
+        if (took > lockMs) {
+          report(
+            new Problem(
+              `O pagamento ${id} do ${name} levou ${Math.round(took)} ms, mais que os ${lockMs} de lockMs. ` +
+                'Outro aviso pode ter rodado a sua função de novo: confira o pedido',
+            ),
+          )
+        }
       }
       await store.release(key, token, result.state)
       if (!result.more) return { status: 200, message: result.message }
