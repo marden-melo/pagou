@@ -20,7 +20,10 @@ export interface Payment {
   status: Status
   /** In reais, not in cents. In another currency only when you charge in it: see `currency`. */
   amount: number
-  /** In the same currency as `amount`. A partly refunded payment is still `paid`. */
+  /**
+   * In the same currency as `amount`. A partly refunded payment is still `paid`. It includes what a
+   * lost chargeback took, which is everything when the provider does not tell how much.
+   */
   refunded: number
   /** Three letters, such as `BRL`. Only Stripe charges in others. */
   currency: string

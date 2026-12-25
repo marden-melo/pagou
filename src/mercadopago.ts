@@ -21,6 +21,11 @@ const STATUS: Record<string, Status> = {
   in_mediation: 'disputed',
   charged_back: 'charged_back',
 }
+/**
+ * How a chargeback ended. Without one of these, the money went back to the customer.
+ * https://www.mercadopago.com.br/developers/en/docs/checkout-api-orders/payment-management/status/transaction-status
+ */
+const CHARGEBACK: Record<string, Status> = { in_process: 'disputed', reimbursed: 'paid' }
 const METHOD: Record<string, Method> = {
   bank_transfer: 'pix',
   credit_card: 'card',
@@ -61,13 +66,18 @@ export function mercadopago(options: MercadoPagoOptions): Service {
         authorization: `Bearer ${accessToken}`,
       }),
     read(raw) {
-      const status = STATUS[text(raw['status'])]
+      let status = STATUS[text(raw['status'])]
       if (!status) return undefined
+      const detail = text(raw['status_detail'])
+      if (detail === 'expired') status = 'expired'
+      if (status === 'charged_back') status = CHARGEBACK[detail] ?? status
+      const value = amount(raw['transaction_amount'])
       return {
         id: text(raw['id']),
-        status: raw['status_detail'] === 'expired' ? 'expired' : status,
-        amount: amount(raw['transaction_amount']),
-        refunded: amount(raw['transaction_amount_refunded']),
+        status,
+        amount: value,
+        // The payment does not tell how much a chargeback took.
+        refunded: status === 'charged_back' ? value : amount(raw['transaction_amount_refunded']),
         method: METHOD[text(raw['payment_type_id'])] ?? 'other',
         reference: text(raw['external_reference']),
       }
