@@ -236,7 +236,7 @@ export function pagou(options: Options): Webhook {
       const { status, message } = await answer(async () => {
         // Express changes `url` inside routers and may have read the body already.
         const { originalUrl, body, rawBody } = request as Read
-        const whole = rawBody ?? body ?? (await collect(request))
+        const whole = rawBody ?? (unread(request) ? undefined : body) ?? (await collect(request))
         const raw =
           typeof whole === 'string' || Buffer.isBuffer(whole) ? whole.toString() : undefined
         return {
@@ -259,6 +259,13 @@ interface Read {
   body?: unknown
   rawBody?: unknown
 }
+
+/**
+ * In Express 4, a parser that does not know the type of the body, such as `express.urlencoded()`,
+ * leaves `{}` in its place and the real one still to be read.
+ */
+const unread = (request: IncomingMessage & Read) =>
+  request.readableDidRead === false && Object.keys(record(request.body)).length === 0
 
 /** Each provider leaves its own mark, so one address can receive from all of them. */
 function sender({ header, query }: Notice): Provider | undefined {

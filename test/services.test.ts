@@ -536,3 +536,31 @@ test('a notice from a service that was not set up says which one', async () => {
   assert.equal(response.status, 401)
   assert.match(errors[0]!, /o stripe não está configurado/)
 })
+
+for (const [version, name] of [
+  [4, 'express4'],
+  [5, 'express'],
+] as const) {
+  test(`Express ${version}: a parser of another type before the route loses nothing`, async () => {
+    const { default: framework } = (await import(name)) as { default: typeof express }
+    for (const [service, { state, notice }] of Object.entries(cases)) {
+      seen = []
+      state('paid')
+      const app = framework()
+      app.use(framework.urlencoded({ extended: true }))
+      app.post('/webhook', pagou(options()).node)
+      const shop = createServer(app).listen(0)
+      await once(shop, 'listening')
+      const { url = '', headers = {}, body } = notice.call(cases[service]!)
+      const { port } = shop.address() as AddressInfo
+      const response = await fetch(`http://localhost:${port}/webhook${url}`, {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json' },
+        body,
+      })
+      shop.close()
+      assert.equal(response.status, 200, `${service}: ${errors.join()}`)
+      assert.equal(seen.length, 1, service)
+    }
+  })
+}
