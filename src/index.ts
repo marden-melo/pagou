@@ -73,6 +73,8 @@ interface Result {
   message: string
   /** Kept for the next notice. Missing when nothing was handled. */
   state?: string
+  /** True when the same payment still has something to tell. */
+  more?: boolean
 }
 
 export interface Webhook {
@@ -143,24 +145,26 @@ export function pagou(options: Options): Webhook {
     if (!id) return { status: 200, message: 'ignored: not about a payment' }
 
     const key = `${name}:${id}`
-    const token = randomUUID()
     const deadline = Date.now() + WAIT_MS
-    let held = await store.lock(key, token, lockMs)
-    while (!held) {
-      if (Date.now() > deadline) return { status: 503, message: 'busy: send it again later' }
-      await sleep(100)
-      held = await store.lock(key, token, lockMs)
+    for (;;) {
+      const token = randomUUID()
+      let held = await store.lock(key, token, lockMs)
+      while (!held) {
+        if (Date.now() > deadline) return { status: 503, message: 'busy: send it again later' }
+        await sleep(100)
+        held = await store.lock(key, token, lockMs)
+      }
+      let result: Result
+      try {
+        result = await handle(service, id, get, notice, held.state)
+      } catch (error) {
+        // If this fails too, the payment is free again after `lockMs`.
+        await store.release(key, token).catch(() => undefined)
+        throw error
+      }
+      await store.release(key, token, result.state)
+      if (!result.more) return { status: 200, message: result.message }
     }
-    let result: Result
-    try {
-      result = await handle(service, id, get, notice, held.state)
-    } catch (error) {
-      // If this fails too, the payment is free again after `lockMs`.
-      await store.release(key, token).catch(() => undefined)
-      throw error
-    }
-    await store.release(key, token, result.state)
-    return { status: 200, message: result.message }
   }
 
   /** Reads the payment while holding it, so an old notice can never undo a newer one. */
@@ -195,8 +199,14 @@ export function pagou(options: Options): Webhook {
       return { message: 'already handled' }
     }
     const lost = payment.status === 'refunded' || payment.status === 'charged_back'
-    if (payment.status === 'paid' && !before.paid) await onPaid(payment)
-    else if (lost || payment.refunded > before.refunded) await onRefund?.(payment)
+    if (payment.status === 'paid' && !before.paid) {
+      await onPaid(payment)
+      // A part may have gone back before the first notice. It is told in a second round, after this
+      // one is written down, so that a failure in `onRefund` does not run `onPaid` again.
+      if (onRefund && payment.refunded > before.refunded) {
+        return { message: 'handled', state: `paid:${before.refunded}:paid`, more: true }
+      }
+    } else if (lost || payment.refunded > before.refunded) await onRefund?.(payment)
     else await onUpdate?.(payment)
     const paid = before.paid || payment.status === 'paid'
     return {
