@@ -1,5 +1,13 @@
 import { same } from './same.ts'
-import { cents, record, text, type Method, type Service, type Status } from './types.ts'
+import {
+  cents,
+  record,
+  text,
+  Unsupported,
+  type Method,
+  type Service,
+  type Status,
+} from './types.ts'
 
 export interface PagarmeOptions {
   /** It starts with `sk_`. */
@@ -37,14 +45,35 @@ export function pagarme(options: PagarmeOptions): Service {
   return {
     name: 'pagarme',
     verify: ({ query }) => same(webhookToken, query.get('pagarme') ?? ''),
-    // An order also sends `order.paid`, about the same money.
-    paymentId: ({ body }) =>
-      text(body['type']).startsWith('charge.') ? text(record(body['data'])['id']) : '',
+    paymentId({ body }) {
+      const [type, data] = [text(body['type']), record(body['data'])]
+      if (type.startsWith('charge.')) return text(data['id'])
+      // An order also sends `order.paid`, about the same money.
+      if (!type.startsWith('chargeback.')) return ''
+      // These replace `charge.chargedback`, and `data.id` is not the charge. Pagar.me shows the
+      // dispute with `chargeId`, but does not show the notice, so the usual names work too.
+      // https://docs.pagar.me/reference/eventos-de-webhook-1
+      // https://docs.pagar.me/reference/get_v1-disputes-dispute-id
+      const id =
+        text(data['chargeId']) || text(data['charge_id']) || text(record(data['charge'])['id'])
+      if (id) return id
+      throw new Unsupported(
+        `Um aviso de contestação do pagarme veio sem o número da cobrança (${type}). Veja no painel dele`,
+      )
+    },
     load: (id, get) =>
       get(`${baseUrl}/core/v5/charges/${encodeURIComponent(id)}`, { authorization }),
     read(raw) {
-      const status = STATUS[text(raw['status'])]
+      let status = STATUS[text(raw['status'])]
       if (!status) return undefined
+      // A paid boleto goes back to "processing", but the money only leaves when the refund is done.
+      // https://docs.pagar.me/reference/cancelar-cobran%C3%A7a
+      if (
+        raw['status'] === 'processing' &&
+        record(raw['last_transaction'])['status'] === 'pending_refund'
+      ) {
+        status = 'paid'
+      }
       // Pagar.me calls "cancelled" both what was never paid and what was given back.
       const returned = Number(raw['paid_amount']) > 0 ? cents(raw['canceled_amount']) : 0
       // The charge does not tell how much a chargeback took.

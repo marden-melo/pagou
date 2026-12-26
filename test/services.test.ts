@@ -439,6 +439,49 @@ test('pagarme: a chargeback counts as everything given back', async () => {
   assert.deepEqual([event, status, refunded], ['refund', 'charged_back', 49.9])
 })
 
+test('pagarme: a chargeback is also told by the events about the dispute', async () => {
+  const webhook = pagou(options())
+  const send = async (type: string, data: object) => {
+    const body = JSON.stringify({ id: 'hook_1', type, data })
+    return (await webhook.fetch(request({ url: '?pagarme=long%20password', body }))).status
+  }
+  cases['pagarme']!.state('paid')
+  assert.equal(await send('charge.paid', { id: 'ch_1' }), 200)
+  replies['/core/v5/charges/ch_1'] = charge('chargedback')
+  for (const [type, data] of [
+    ['chargeback.received', { disputeId: '12345', chargeId: 'ch_1' }],
+    ['chargeback.lost', { id: '12345', charge_id: 'ch_1' }],
+    ['chargeback.lost', { id: '12345', charge: { id: 'ch_1' } }],
+  ] as const) {
+    assert.equal(await send(type, data), 200)
+  }
+  assert.deepEqual(
+    seen.map(([event, { status }]) => `${event} ${status}`),
+    ['paid paid', 'refund charged_back'],
+  )
+  assert.equal(asked.length, 4)
+  assert.deepEqual(errors, [])
+  // Without the charge there is nothing to ask, but nobody should have to find out by themselves.
+  assert.equal(await send('chargeback.received', { disputeId: '12345' }), 200)
+  assert.match(errors[0]!, /contestação do pagarme veio sem o número da cobrança/)
+})
+
+test('pagarme: a boleto being refunded is still paid until the money leaves', async () => {
+  const webhook = pagou(options())
+  const refunding = { ...charge('processing'), last_transaction: { status: 'pending_refund' } }
+  for (const reply of [charge('paid'), refunding, charge('canceled', 4990)]) {
+    replies['/core/v5/charges/ch_1'] = reply
+    await webhook.fetch(request(cases['pagarme']!.notice()))
+  }
+  assert.deepEqual(
+    seen.map(([event, { status }]) => `${event} ${status}`),
+    ['paid paid', 'refund refunded'],
+  )
+  replies['/core/v5/charges/ch_1'] = charge('processing')
+  await pagou(options()).fetch(request(cases['pagarme']!.notice()))
+  assert.equal(seen.at(-1)![1].status, 'waiting')
+})
+
 test('pagbank: an order paid on the second try, and the old format', async () => {
   const webhook = pagou(options())
   const [good] = order('PAID').charges
