@@ -51,7 +51,7 @@ Funciona no Node.js 22.18 ou mais novo e não instala mais nada junto.
 - **Asaas:** o `webhookToken` é o que você digitou ao criar o webhook, e não a chave da API.
 - **Stripe:** assine os eventos `payment_intent.*`, `charge.refunded` e `charge.dispute.*`. No Checkout, mande o número do pedido em `payment_intent_data.metadata.reference`.
 - **PagBank:** é o mesmo token da API. Use `sandbox: true` com o token de teste.
-- **Pagar.me:** os avisos não têm assinatura. Invente uma senha longa, use em `webhookToken` e cadastre o endereço com ela no fim: `https://sualoja.com/webhook?pagarme=SENHA`. Assine os eventos `charge.*`.
+- **Pagar.me:** os avisos não têm assinatura. Invente uma senha longa, use em `webhookToken` e cadastre o endereço com ela no fim: `https://sualoja.com/webhook?pagarme=SENHA`. Assine os eventos `charge.*` e `chargeback.*`.
 - **AbacatePay:** use o webhook v2, com os eventos `checkout.*` e `transparent.*`.
 - **Woovi:** assine os eventos de cobrança e `PIX_TRANSACTION_REFUND_SENT_CONFIRMED`. Use `sandbox: true` com o AppID de teste.
 
@@ -69,6 +69,15 @@ app.post('/webhook', (c) => webhook.fetch(c.req.raw))
 ```
 
 Stripe, PagBank e Woovi assinam o texto exato do aviso, e o `express.json()` muda esse texto. Se a ordem estiver errada, a pagou diz isso no erro.
+
+No Fastify, o corpo já foi lido quando a rota roda, então esses três não funcionam direto. Para os outros, entregue o que ele leu:
+
+```ts
+// Fastify
+app.post('/webhook', (request, reply) =>
+  webhook.node(Object.assign(request.raw, { body: request.body }), reply.raw),
+)
+```
 
 ## O que ela resolve
 
@@ -134,7 +143,7 @@ Usa outro banco? Escreva as funções `lock` e `release` do tipo `Store`. O arqu
 - Sua função tem 60 segundos (`lockMs`), mas o Mercado Pago espera a resposta por 22. Mande tarefas demoradas para uma fila. Se ela passar de `lockMs`, outro aviso pode rodar a função de novo, e a pagou conta isso em `onError`.
 - **Mercado Pago:** ela trata os avisos do tipo `payment`. Os de Orders, assinaturas e o IPN antigo ficam de fora. Uma contestação em aberto chega em `onUpdate`, como `disputed`, e só vira `onRefund` se o cliente ganhar. Não confirmamos, com conta real, se ele sempre manda outro aviso de `payment` no fim: acompanhe as contestações também no painel dele.
 - **PagBank:** estornos e contestações chegam em um formato antigo, sem assinatura e sem o número do pedido. A pagou não consegue usar esses avisos, então não conte com `onRefund` nesse serviço.
-- **Pagar.me:** contestações só aparecem para clientes PSP, os únicos que recebem a situação `chargedback`.
+- **Pagar.me:** contestações só aparecem quando a cobrança recebe a situação `chargedback`: para clientes PSP e, desde julho de 2026, para clientes Gateway com captura pela Stone. A documentação trata essa situação como final, então uma contestação ganha não volta a `paid`: acompanhe no painel deles.
 - **AbacatePay:** assinaturas e links de pagamento ficam de fora, porque as vendas repetem o mesmo número. Quando chega um, a pagou avisa em `onError`.
 - **Woovi:** contestações de Pix (MED) ficam de fora.
 - **Efí, Inter e Cora** pedem um certificado para conversar com o servidor deles e ainda não funcionam aqui.
