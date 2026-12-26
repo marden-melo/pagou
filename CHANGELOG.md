@@ -2,7 +2,7 @@
 
 As versões anteriores estão em [Releases](https://github.com/marden-melo/pagou/releases).
 
-## Próxima versão (sugestão: 0.3.1)
+## 0.3.1
 
 **Atualize se você usa a Pagar.me.** Ela trocou o aviso de contestação, e a pagou ignorava o novo.
 
