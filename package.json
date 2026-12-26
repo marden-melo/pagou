@@ -1,6 +1,6 @@
 {
   "name": "pagou-webhook",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Receba avisos de pagamento do Mercado Pago, Asaas, Stripe, PagBank, Pagar.me, AbacatePay e Woovi sem liberar pedido duas vezes nem acreditar em aviso falso",
   "keywords": [
     "mercado-pago",
