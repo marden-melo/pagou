@@ -57,6 +57,8 @@ export interface Notice {
   body: Raw
   /** The body as it came. Undefined when a framework has already read it. */
   raw: string | undefined
+  /** True when something read the body before and did not leave it anywhere. */
+  lost?: boolean
 }
 
 /** Something this package found by itself, so where it happened in the code does not matter. */
