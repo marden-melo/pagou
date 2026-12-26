@@ -60,7 +60,7 @@ export interface Options {
   store?: Store
   /** Hears about everything that made a notice be refused or fail. By default, `console.error`. */
   onError?: (error: Error) => void
-  /** Longest time your function can take before another notice may start it again. */
+  /** Longest time your function can take before another notice may start it again. By default, 60000. */
   lockMs?: number
 }
 
@@ -121,6 +121,10 @@ export function pagou(options: Options): Webhook {
   add('woovi', options.woovi, woovi, ['appId'])
   if (!services.length) throw new Error('pagou: configure pelo menos um serviço, como mercadopago')
   if (typeof onPaid !== 'function') throw new Error('pagou: falta a função onPaid')
+  // With 0 or NaN the lock never holds, and notices that arrive together would all run `onPaid`.
+  if (!Number.isInteger(lockMs) || lockMs <= 0) {
+    throw new Error('pagou: lockMs precisa ser um número inteiro de milissegundos, maior que zero')
+  }
 
   async function receive(notice: Notice): Promise<Answer> {
     // PagBank tells what happens after the sale in an old format, with no signature and no order.
@@ -142,7 +146,16 @@ export function pagou(options: Options): Webhook {
       return { status: 401, message: 'invalid signature' }
     }
     const id = await service.paymentId(notice, get)
-    if (!id) return { status: 200, message: 'ignored: not about a payment' }
+    if (!id) {
+      // Mercado Pago tells the type in the address too, so there it is known.
+      if (notice.lost && !notice.query.get('type')) {
+        throw new Problem(
+          `O corpo do aviso do ${name} já tinha sido lido antes de chegar na pagou. ` +
+            'Coloque a rota da pagou antes do que lê o corpo, ou entregue o corpo em request.body',
+        )
+      }
+      return { status: 200, message: 'ignored: not about a payment' }
+    }
 
     const key = `${name}:${id}`
     const deadline = Date.now() + WAIT_MS
@@ -235,7 +248,10 @@ export function pagou(options: Options): Webhook {
         report(error)
         return { status: 200, message: 'ignored: not supported yet' }
       }
-      if (error instanceof BadRequest) return { status: error.status, message: error.message }
+      if (error instanceof BadRequest) {
+        report(new Problem(`Aviso recusado: ${error.why}`))
+        return { status: error.status, message: error.message }
+      }
       report(error instanceof Error ? error : new Error(String(error)))
       return { status: 500, message: 'failed: send it again later' }
     }
@@ -258,7 +274,9 @@ export function pagou(options: Options): Webhook {
       const { status, message } = await answer(async () => {
         // Express changes `url` inside routers and may have read the body already.
         const { originalUrl, body, rawBody } = request as Read
-        const whole = rawBody ?? (unread(request) ? undefined : body) ?? (await collect(request))
+        const given = rawBody ?? (unread(request) ? undefined : body)
+        const lost = given === undefined && request.readableDidRead === true
+        const whole = given ?? (lost ? undefined : await collect(request))
         const raw =
           typeof whole === 'string' || Buffer.isBuffer(whole) ? whole.toString() : undefined
         return {
@@ -266,6 +284,7 @@ export function pagou(options: Options): Webhook {
           query: new URL(originalUrl ?? request.url ?? '/', 'http://localhost').searchParams,
           body: raw === undefined ? record(body) : parse(raw),
           raw,
+          lost,
         }
       })
       response.statusCode = status
@@ -314,9 +333,12 @@ function remember(state: string | null) {
 
 class BadRequest extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** The message goes to who sent the notice. This goes to `onError`. */
+  why: string
+  constructor(status: number, message: string, why: string) {
     super(message)
     this.status = status
+    this.why = why
   }
 }
 
@@ -348,7 +370,7 @@ async function collect(stream: AsyncIterable<Uint8Array> | Iterable<Uint8Array>)
   let size = 0
   for await (const chunk of stream) {
     size += chunk.length
-    if (size > MAX_BODY) throw new BadRequest(413, 'body too large')
+    if (size > MAX_BODY) throw new BadRequest(413, 'body too large', 'o corpo é grande demais')
     chunks.push(chunk)
   }
   return Buffer.concat(chunks)
@@ -360,6 +382,6 @@ function parse(raw: string): Raw {
   try {
     return record(JSON.parse(raw))
   } catch {
-    throw new BadRequest(400, 'body is not JSON')
+    throw new BadRequest(400, 'body is not JSON', 'o corpo não é JSON')
   }
 }

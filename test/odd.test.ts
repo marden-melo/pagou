@@ -316,6 +316,59 @@ test('works with node:http without any framework, and survives a cut connection'
   shop.close()
 })
 
+test('a body that something else has already read is reported, and not ignored', async () => {
+  reply = asaas('RECEIVED')
+  const secret = 'secret'
+  const mercadopago = { accessToken: 'token', webhookSecret: secret, baseUrl }
+  const stripe = { secretKey: 'sk', webhookSecret: secret }
+  const webhook = pagou(options({ mercadopago, stripe }))
+  // Fastify does this: `request.raw` comes with no body and nothing left to read.
+  const shop = createServer(async (request, response) => {
+    for await (const chunk of request) void chunk
+    await webhook.node(request, response)
+  }).listen(0)
+  await once(shop, 'listening')
+  const url = `http://localhost:${(shop.address() as AddressInfo).port}/`
+  const send = async (headers: Record<string, string>, query = '') =>
+    (await fetch(url + query, { method: 'POST', headers, body: '{"event":"PAYMENT_RECEIVED"}' }))
+      .status
+
+  assert.equal(await send({ 'asaas-access-token': 'token' }), 500)
+  assert.match(errors.pop()!, /corpo do aviso do asaas já tinha sido lido/)
+  assert.equal(await send({ 'stripe-signature': `t=${Math.floor(Date.now() / 1000)},v1=x` }), 500)
+  assert.match(errors.pop()!, /corpo original/)
+
+  // Mercado Pago tells everything in the address, so it does not need the body.
+  const sign = (id: string) => ({
+    'x-signature': `ts=1,v1=${createHmac('sha256', secret).update(`id:${id};ts:1;`).digest('hex')}`,
+  })
+  reply = { status: 200, body: { id: 9, status: 'approved', transaction_amount: 1 } }
+  assert.equal(await send(sign('9'), '?data.id=9&type=payment'), 200)
+  assert.equal(await send(sign('8'), '?data.id=8&type=topic_other'), 200)
+  assert.deepEqual([seen, errors], [['onPaid paid 0'], []])
+  shop.close()
+})
+
+test('a notice that cannot be read is reported', async () => {
+  const webhook = pagou(options())
+  const headers = { 'asaas-access-token': 'token' }
+  for (const [body, status, message] of [
+    ['{', 400, /não é JSON/],
+    ['x'.repeat(1_000_001), 413, /grande demais/],
+  ] as const) {
+    const request = new Request('http://shop.test', { method: 'POST', headers, body })
+    assert.equal((await webhook.fetch(request)).status, status)
+    assert.equal(errors.length, 1)
+    assert.match(errors.pop()!, message)
+  }
+})
+
+test('a lockMs that would not hold anything stops at the start', () => {
+  for (const lockMs of [0, -1, NaN, Infinity, 1.5]) {
+    assert.throws(() => pagou(options({ lockMs })), /lockMs/, String(lockMs))
+  }
+})
+
 test('the Postgres store works through pg and postgres.js', async () => {
   const db = await PGlite.create()
   const server = new PGLiteSocketServer({ db, port: 0, maxConnections: 5 })
