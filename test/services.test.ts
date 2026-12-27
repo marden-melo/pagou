@@ -466,6 +466,22 @@ test('pagarme: a chargeback is also told by the events about the dispute', async
   assert.match(errors[0]!, /contestação do pagarme veio sem o número da cobrança/)
 })
 
+test('pagarme: a password with "+" works even when the address does not encode it', async () => {
+  cases['pagarme']!.state('paid')
+  const { body } = cases['pagarme']!.notice()
+  const secret = 'ab+cd/ef=='
+  const webhook = pagou({
+    pagarme: { secretKey: 'sk', webhookToken: secret, baseUrl },
+    onPaid() {},
+    onError() {},
+  })
+  const status = async (sent: string) =>
+    (await webhook.fetch(request({ url: `?pagarme=${sent}`, body }))).status
+  assert.equal(await status(secret), 200)
+  assert.equal(await status(encodeURIComponent(secret)), 200)
+  assert.equal(await status('ab-cd/ef=='), 401)
+})
+
 test('pagarme: a boleto being refunded is still paid until the money leaves', async () => {
   const webhook = pagou(options())
   const refunding = { ...charge('processing'), last_transaction: { status: 'pending_refund' } }

@@ -51,7 +51,7 @@ Funciona no Node.js 22.18 ou mais novo e não instala mais nada junto.
 - **Asaas:** o `webhookToken` é o que você digitou ao criar o webhook, e não a chave da API.
 - **Stripe:** assine os eventos `payment_intent.*`, `charge.refunded` e `charge.dispute.*`. No Checkout, mande o número do pedido em `payment_intent_data.metadata.reference`.
 - **PagBank:** é o mesmo token da API. Use `sandbox: true` com o token de teste.
-- **Pagar.me:** os avisos não têm assinatura. Invente uma senha longa, use em `webhookToken` e cadastre o endereço com ela no fim: `https://sualoja.com/webhook?pagarme=SENHA`. Assine os eventos `charge.*` e `chargeback.*`.
+- **Pagar.me:** os avisos não têm assinatura. Invente uma senha longa, só com letras e números (por exemplo, com `openssl rand -hex 32`), use em `webhookToken` e cadastre o endereço com ela no fim: `https://sualoja.com/webhook?pagarme=SENHA`. Assine os eventos `charge.*` e `chargeback.*`.
 - **AbacatePay:** use o webhook v2, com os eventos `checkout.*` e `transparent.*`.
 - **Woovi:** assine os eventos de cobrança e `PIX_TRANSACTION_REFUND_SENT_CONFIRMED`. Use `sandbox: true` com o AppID de teste.
 
@@ -92,7 +92,7 @@ app.post('/webhook', (request, reply) =>
 ## Quando cada função roda
 
 - `onPaid`: o cliente pagou. Roda uma única vez por pagamento, mesmo que ele seja contestado e volte a ficar pago.
-- `onRefund`: estorno total, parcial ou contestação perdida. Em estornos parciais, roda a cada parte. Se uma parte já tinha voltado quando o primeiro aviso chegou, roda logo depois de `onPaid`. Pode ser a primeira notícia de um pagamento estornado muito rápido.
+- `onRefund`: estorno total, parcial ou contestação perdida. Em estornos parciais, roda a cada parte, e pode rodar de novo com o mesmo `refunded` quando só a situação muda. Se uma parte já tinha voltado quando o primeiro aviso chegou, roda logo depois de `onPaid`. Pode ser a primeira notícia de um pagamento estornado muito rápido.
 - `onUpdate`: qualquer outra mudança, como cobrança criada, recusada, vencida ou contestada.
 - `onError`: um aviso foi recusado ou algo falhou. Sem ela, a mensagem vai para o `console.error`.
 
@@ -100,17 +100,17 @@ Só `onPaid` é obrigatória. Se a sua função der erro, o serviço manda o avi
 
 ## O que cada função recebe
 
-| Campo       | O que é                                                                                                                       |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `provider`  | O nome do serviço, como `mercadopago`                                                                                         |
-| `id`        | O número do pagamento no serviço                                                                                              |
-| `status`    | `waiting`, `authorized`, `paid`, `refused`, `expired`, `cancelled`, `refunded`, `disputed` ou `charged_back`                  |
-| `amount`    | O valor, em reais e não em centavos                                                                                           |
-| `refunded`  | Quanto já voltou para o cliente, em reais. Com estorno de uma parte, o `status` continua `paid`. Inclui a contestação perdida |
-| `method`    | `pix`, `card`, `boleto` ou `other`                                                                                            |
-| `currency`  | A moeda. É `BRL`, a não ser que você cobre em outra pela Stripe                                                               |
-| `reference` | O número do seu pedido                                                                                                        |
-| `raw`       | A resposta completa do serviço                                                                                                |
+| Campo       | O que é                                                                                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`  | O nome do serviço, como `mercadopago`                                                                                                                                           |
+| `id`        | O número do pagamento no serviço                                                                                                                                                |
+| `status`    | `waiting`, `authorized`, `paid`, `refused`, `expired`, `cancelled`, `refunded`, `disputed` ou `charged_back`                                                                    |
+| `amount`    | O valor, em reais e não em centavos                                                                                                                                             |
+| `refunded`  | Quanto já voltou para o cliente ao todo, em reais: guarde este valor, sem somar ao anterior. Com estorno de uma parte, o `status` continua `paid`. Inclui a contestação perdida |
+| `method`    | `pix`, `card`, `boleto` ou `other`                                                                                                                                              |
+| `currency`  | A moeda. É `BRL`, a não ser que você cobre em outra pela Stripe                                                                                                                 |
+| `reference` | O número do seu pedido                                                                                                                                                          |
+| `raw`       | A resposta completa do serviço                                                                                                                                                  |
 
 Confira o `amount` com o valor do pedido antes de liberar.
 

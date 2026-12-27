@@ -14,7 +14,8 @@ export interface PagarmeOptions {
   secretKey: string
   /**
    * Pagar.me does not sign its notices. Make up a long password and put it in the address you
-   * register there: `https://your-shop.com/webhook?pagarme=PASSWORD`.
+   * register there: `https://your-shop.com/webhook?pagarme=PASSWORD`. Use only letters and digits,
+   * because `&`, `#` and `%` mean something else in an address.
    */
   webhookToken: string
   /** For tests. */
@@ -44,7 +45,11 @@ export function pagarme(options: PagarmeOptions): Service {
   const authorization = `Basic ${Buffer.from(`${secretKey}:`).toString('base64')}`
   return {
     name: 'pagarme',
-    verify: ({ query }) => same(webhookToken, query.get('pagarme') ?? ''),
+    verify({ query }) {
+      const sent = query.get('pagarme') ?? ''
+      // In an address, a "+" that was not encoded is read as a space.
+      return same(webhookToken, sent) || same(webhookToken.replaceAll('+', ' '), sent)
+    },
     paymentId({ body }) {
       const [type, data] = [text(body['type']), record(body['data'])]
       if (type.startsWith('charge.')) return text(data['id'])
