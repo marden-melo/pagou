@@ -2,6 +2,11 @@
 
 As versões anteriores estão em [Releases](https://github.com/marden-melo/pagou/releases).
 
+## 0.3.2
+
+- Pagar.me: uma senha com `+` no endereço do webhook, sem codificação, é aceita. Antes, todo aviso verdadeiro era recusado.
+- O README explica que `refunded` é o total já devolvido, e que `onRefund` pode repetir com o mesmo valor.
+
 ## 0.3.1
 
 **Atualize se você usa a Pagar.me.** Ela trocou o aviso de contestação, e a pagou ignorava o novo.
